@@ -2,7 +2,7 @@
 streamlit==1.35.0
 pandas
 numpy
-NumPy 2.0 
+numpy2.0
 scipy
 
 # === Visualization ===
