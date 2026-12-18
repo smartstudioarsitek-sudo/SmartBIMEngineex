@@ -1,20 +1,21 @@
 # === Core & Data ===
-streamlit==1.35.0
-pandas
-numpy
-scipy
+streamlit>=1.40.0
+pandas>=2.2.2
+numpy>=2.0.0,<3.0.0
+scipy>=1.14.0
+pyarrow>=17.0.0
 
 # === Visualization ===
-plotly
-matplotlib
+plotly>=5.22.0
+matplotlib>=3.9.0
 rich
 tabulate
 
 # === AI Engine ===
-google-generativeai>=0.7.0
+google-generativeai>=0.8.0
 
 # === Document & Export ===
-Pillow
+Pillow>=10.4.0
 PyPDF2
 PyMuPDF
 python-docx
@@ -31,12 +32,11 @@ ifcopenshell
 ezdxf
 OpenSeesPy
 
-# === GIS & Topography ===
-# Kita paksa pip menggunakan binary wheel agar tidak perlu kompilasi C++ di server
-geopandas==0.14.3
-shapely==2.0.3
-fiona==1.9.5
-rasterio==1.3.9
+# === GIS & Topography (Kompatibel NumPy 2.x / Python 3.12) ===
+geopandas>=1.0.0
+shapely>=2.0.5
+pyogrio>=0.9.0
+rasterio>=1.4.0
 gpxpy
 geopy
 folium
@@ -44,9 +44,8 @@ streamlit-folium
 
 # === Web & Utilities ===
 pytesseract
-opencv-python-headless
-duckdb
-pyarrow
+opencv-python-headless>=4.10.0
+duckdb>=1.0.0
 beautifulsoup4
 selectolax
 thefuzz
@@ -58,4 +57,3 @@ postgrest-py
 
 # === UI Components ===
 streamlit-drawable-canvas==0.9.3
-
