@@ -22,137 +22,94 @@ class SNIBeton2019:
             return max(beta, 0.65)
 
     @staticmethod
-    def analyze_column_capacity(b, h, fc, fy, total_rebar_area, Pu_input, Mu_input=0):
+    def _kurva_pm(b, h, fc, fy, ast, cover=40):
         """
-        AUDIT FORENSIK KOLOM (P-M INTERACTION CHECK)
-        ---------------------------------------------
-        Input:
-        b, h : Dimensi kolom (mm)
-        fc   : Mutu beton (MPa)
-        fy   : Mutu baja (MPa)
-        total_rebar_area : Luas tulangan total Ast (mm2)
-        Pu_input : Beban Aksial Terfaktor (kN)
-        Mu_input : Momen Terfaktor (kNm)
-        
-        Output: Dictionary lengkap status keamanan & DCR
+        Titik (phi.Mn [kNm], phi.Pn [kN]) dari tekan murni sampai tarik murni.
+        Asumsi: tulangan simetris di 2 sisi (ast/2 tiap sisi), sengkang ikat,
+        cover = jarak serat terluar ke TITIK BERAT tulangan.
         """
-        # 1. Properti Penampang
-        Ag = b * h # Luas kotor
-        Ast = total_rebar_area
-        
-        # 2. Kapasitas Aksial Murni (Pn0) - Pasal 22.4.2.2
-        # Pn0 = 0.85*fc*(Ag-Ast) + fy*Ast
-        Pn0 = 0.85 * fc * (Ag - Ast) + fy * Ast # Newton
-        
-        # 3. Kapasitas Aksial Maksimum (Pn_max) - Pasal 22.4.2.1
-        # Faktor 0.80 untuk sengkang ikat (Tied Column)
-        Pn_max = 0.80 * Pn0 
-        
-        # 4. Faktor Reduksi Kekuatan (Phi) - Pasal 21.2
-        # Asumsi kolom terkekang sengkang biasa (bukan spiral) -> phi = 0.65 (Compression Controlled)
-        phi = 0.65 
-        
-        # 5. Kapasitas Desain (Phi Pn)
-        Phi_Pn_max = phi * Pn_max
-        
-        # Konversi ke kN untuk pelaporan
-        Cap_Aksial_kN = Phi_Pn_max / 1000
-        
-        # 6. HITUNG DCR (Demand Capacity Ratio)
-        # DCR = Beban / Kapasitas
-        dcr_aksial = Pu_input / Cap_Aksial_kN
-        
-        # 7. Status Keamanan
-        status = "AMAN (SAFE)" if dcr_aksial <= 1.0 else "BAHAYA (UNSAFE)"
-        
+        beta1 = SNIBeton2019.get_beta1(fc)
+        Es, ecu = 200000.0, 0.003
+        ey = fy / Es
+        d, d_prime = h - cover, cover
+        Pn0 = 0.85 * fc * (b * h - ast) + fy * ast
+        batas_tekan = 0.65 * 0.80 * Pn0  # phi.Pn,max
+
+        titik = [(0.0, batas_tekan / 1000)]
+        for c in np.geomspace(h * 5.0, h * 0.01, 400):
+            a = min(beta1 * c, h)
+            Cc = 0.85 * fc * a * b
+            P = Cc
+            M = Cc * (h / 2 - a / 2)
+            for di in (d_prime, d):
+                fs = min(max(ecu * (c - di) / c * Es, -fy), fy)  # tekan positif
+                if a > di:
+                    fs -= 0.85 * fc  # beton yang terdesak tulangan
+                F = fs * ast / 2
+                P += F
+                M += F * (h / 2 - di)
+            et = ecu * (d - c) / c
+            phi = min(max(0.65 + 0.25 * (et - ey) / (0.005 - ey), 0.65), 0.90)
+            titik.append((max(phi * M, 0.0) / 1e6, min(phi * P, batas_tekan) / 1000))
+
+        titik.append((0.0, -0.90 * fy * ast / 1000))  # tarik murni
+        return titik
+
+    @staticmethod
+    def analyze_column_capacity(b, h, fc, fy, total_rebar_area, Pu_input, Mu_input=0, cover=40):
+        """
+        Cek kolom terhadap diagram interaksi P-M.
+        DCR = jarak titik beban / jarak batas kurva, pada garis lurus dari (0,0).
+        Pu_input (kN, tekan positif), Mu_input (kNm).
+        Belum termasuk kelangsingan (P-delta) dan momen dua arah (biaksial).
+        """
+        titik = SNIBeton2019._kurva_pm(b, h, fc, fy, total_rebar_area, cover)
+        M_u, P_u = abs(Mu_input), Pu_input
+        P_max = titik[0][1]
+
+        if M_u == 0 and P_u == 0:
+            dcr = 0.0
+        else:
+            faktor = []  # pengali beban sampai menyentuh kurva
+            for (m1, p1), (m2, p2) in zip(titik, titik[1:]):
+                dm, dp = m2 - m1, p2 - p1
+                det = M_u * dp - P_u * dm
+                if abs(det) < 1e-12:
+                    continue
+                k = (m1 * dp - p1 * dm) / det
+                t = (m1 * P_u - p1 * M_u) / det
+                if k > 0 and -1e-9 <= t <= 1 + 1e-9:
+                    faktor.append(k)
+            if M_u == 0:  # beban aksial murni
+                faktor = [(P_max if P_u > 0 else titik[-1][1]) / P_u]
+            dcr = 1.0 / min(faktor) if faktor else float("inf")
+
         return {
             "Komponen": f"Kolom {b}x{h}",
-            "Kapasitas_Max (kN)": round(Cap_Aksial_kN, 2),
+            "Kapasitas_Max (kN)": round(P_max, 2),
             "Beban_Rencana (kN)": round(Pu_input, 2),
-            "DCR_Ratio": round(dcr_aksial, 3),
-            "Status": status,
-            "Phi_Used": phi,
-            "Ref_SNI": "SNI 2847:2019 Pasal 22.4"
+            "Momen_Rencana (kNm)": round(Mu_input, 2),
+            "DCR_Ratio": round(dcr, 3),
+            "Status": "AMAN (SAFE)" if dcr <= 1.0 else "BAHAYA (UNSAFE)",
+            "Ref_SNI": "SNI 2847:2019 Pasal 21.2 & 22.4"
         }
 
     @staticmethod
     def generate_interaction_diagram(b, h, fc, fy, ast, cover=40):
-        """
-        [AUDIT PATCH]: GENERATOR KURVA INTERAKSI P-M BERBASIS FISIKA MURNI
-        Menghitung kapasitas kolom menggunakan prinsip kompatibilitas regangan.
-        """
-        beta1 = SNIBeton2019.get_beta1(fc)
-        Ag = b * h
-        As_tot = ast
-        d = h - cover
-        d_prime = cover
-        
-        # Strain compatibility parameters
-        ecu = 0.003
-        Es = 200000.0
-        ey = fy / Es
-        
-        M_points = []
-        P_points = []
-        
-        # Iterasi dari c = besar (tekan murni) ke c = kecil (tarik murni)
-        c_vals = np.linspace(h * 1.5, 1.0, 50) 
-        
-        for c in c_vals:
-            a = min(beta1 * c, h)
-            
-            # Regangan baja tulangan (asumsi tulangan simetris 2 sisi)
-            es_tarik = ecu * (d - c) / c
-            es_tekan = ecu * (c - d_prime) / c
-            
-            # Tegangan baja (dibatasi oleh fy)
-            fs_tarik = min(max(es_tarik * Es, -fy), fy)
-            fs_tekan = min(max(es_tekan * Es, -fy), fy)
-            
-            # Gaya dalam
-            Cc = 0.85 * fc * a * b
-            Cs = (fs_tekan - 0.85 * fc) * (As_tot / 2) # Koreksi beton yang terdesak baja
-            Ts = fs_tarik * (As_tot / 2)
-            
-            # Kapasitas Nominal
-            Pn = Cc + Cs - Ts
-            Mn = Cc * (h/2 - a/2) + Cs * (h/2 - d_prime) + Ts * (d - h/2)
-            
-            # Faktor reduksi (phi) - Transisi dari Tekan ke Tarik
-            if es_tarik <= ey: phi = 0.65
-            elif es_tarik >= 0.005: phi = 0.90
-            else: phi = 0.65 + (es_tarik - ey) * (0.25 / (0.005 - ey))
-            
-            # Batasan Pn max (0.80 Pn0 untuk sengkang ikat)
-            Pn0 = 0.85 * fc * (Ag - As_tot) + fy * As_tot
-            Pn_max = 0.80 * Pn0
-            
-            Pn_design = min(phi * Pn, phi * Pn_max)
-            Mn_design = phi * Mn
-            
-            if Pn_design >= 0: # Hanya ambil area tekan dan lentur positif
-                P_points.append(Pn_design / 1000) # ke kN
-                M_points.append(Mn_design / 1000000) # ke kNm
-                
-        # Tambahkan titik 0,0 untuk menutup area grafik
-        M_points.append(0)
-        P_points.append(0)
-
-        # Cari titik kunci untuk laporan
-        Point_A = (0, max(P_points))
-        Point_C = (max(M_points), 0)
-        Point_B = (max(M_points), np.interp(max(M_points), M_points[::-1], P_points[::-1]))
-
+        """Data kurva interaksi P-M untuk grafik (kurva sama dengan yang dipakai cek DCR)."""
+        titik = SNIBeton2019._kurva_pm(b, h, fc, fy, ast, cover)
+        M = [m for m, _ in titik]
+        P = [p for _, p in titik]
+        i = M.index(max(M))
+        lentur = next((m1 + (m2 - m1) * p1 / (p1 - p2)
+                       for (m1, p1), (m2, p2) in zip(titik, titik[1:]) if p1 >= 0 > p2), 0.0)
         return {
-            "Point_A (Tekan)": Point_A,
-            "Point_B (Balance)": Point_B,
-            "Point_C (Lentur)": Point_C,
-            "Plot_Data": pd.DataFrame({
-                "M_Capacity": M_points,
-                "P_Capacity": P_points
-            })
+            "Point_A (Tekan)": (0, P[0]),
+            "Point_B (Balance)": (M[i], P[i]),
+            "Point_C (Lentur)": (lentur, 0),
+            "Plot_Data": pd.DataFrame({"M_Capacity": M + [M[0]], "P_Capacity": P + [P[0]]})
         }
-    
+
     @staticmethod
     def analyze_beam_flexure(b, h, fc, fy, As_bottom, Mu_input, cover=40):
         """
