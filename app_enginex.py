@@ -177,6 +177,18 @@ def clean_number(val):
     except:
         return 0.0
 
+def clean_price(val):
+    """Khusus kolom HARGA (jangan untuk koefisien): titik dibaca sebagai pemisah ribuan."""
+    import numbers
+    if isinstance(val, numbers.Real):  # sel Excel sudah berupa angka
+        return 0.0 if pd.isna(val) else float(val)
+    s = re.sub(r'(?i)rp\.?|\s|,-$', '', str(val))
+    if re.fullmatch(r'-?[1-9]\d{0,2}(\.\d{3})+(,\d+)?', s):  # 1.500.000,50
+        return float(s.replace('.', '').replace(',', '.'))
+    if re.fullmatch(r'-?[1-9]\d{0,2}((,\d{3}){2,}(\.\d+)?|(,\d{3})+\.\d+)', s):  # 1,500,000.50
+        return float(s.replace(',', ''))
+    return clean_number(s)
+
 def upload_ahsp_to_supabase(df_excel, nama_kategori):
     """Mesin State Machine + Dynamic Header Mapper"""
     if supabase is None: return
@@ -247,8 +259,8 @@ def upload_ahsp_to_supabase(df_excel, nama_kategori):
         # 3. REKAM RINCIAN (ANAK)
         if current_jenis_komponen != "" and current_uraian_utama != "":
             koef = clean_number(row_vals[idx_koef])
-            hs = clean_number(row_vals[idx_hs])
-            jml = clean_number(row_vals[idx_jml]) if idx_jml < len(row_vals) else (koef * hs)
+            hs = clean_price(row.iloc[idx_hs])
+            jml = clean_price(row.iloc[idx_jml]) if idx_jml < len(row_vals) else (koef * hs)
             
             if koef > 0: 
                 data_to_insert.append({
@@ -266,8 +278,8 @@ def upload_ahsp_to_supabase(df_excel, nama_kategori):
         if col_no.upper() == 'F' or "HARGA SATUAN PEKERJAAN" in col_uraian.upper():
             # Cari harga dari kanan ke kiri
             harga_total = 0.0
-            for val in reversed(row_vals):
-                num = clean_number(val)
+            for val in reversed(row.values):
+                num = clean_price(val)
                 if num > 0:
                     harga_total = num; break
                     
