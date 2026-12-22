@@ -2609,6 +2609,7 @@ elif selected_menu == "🗺️ Analisis Topografi 3D":
                     # =========================================================
                     # TAB 1: CUT & FILL
                     # =========================================================
+                    tab_cutfill, tab_banjir = st.tabs(["⛏️ Analisis Cut & Fill", "🌊 Simulasi Genangan Banjir"])
                     with tab_cutfill:
                         c_cf1, c_cf2 = st.columns([1, 2])
                         with c_cf1:
