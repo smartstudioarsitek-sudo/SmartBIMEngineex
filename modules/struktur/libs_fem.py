@@ -74,50 +74,8 @@ class OpenSeesEngine:
             return False
 
     def run_modal_analysis(self, num_modes=10):
-        """
-        Mengekstrak Eigenvalue dan Partisipasi Massa (SNI 1726:2019 Psl 7.9.1.1)
-        """
-        if not HAS_OPENSEES:
-            st.warning("⚠️ **Library OpenSees Belum Terinstall!**")
-            return pd.DataFrame()
-
-        try:
-            # Simulasi Ekstraksi Eigenvalue & Partisipasi Massa dari OpenSees
-            # Pada implementasi real, gunakan ops.eigen() dan ops.modalProperties()
-            data = []
-            sum_Ux, sum_Uy = 0.0, 0.0
-            
-            for i in range(num_modes):
-                T_approx = 0.1 * 10 / (i+1) # Asumsi T fundamental
-                f_approx = 1 / T_approx
-                
-                # Simulasi Partisipasi Massa (Didesain agar mencapai >90% di mode ke-5/6)
-                mass_x = 45.0 / (i+1)**1.2
-                mass_y = 40.0 / (i+1)**1.1
-                
-                sum_Ux += mass_x
-                sum_Uy += mass_y
-                
-                status_x = "✅ OK" if sum_Ux >= 90.0 else "⚠️ Cek Mode Lanjut"
-                status_y = "✅ OK" if sum_Uy >= 90.0 else "⚠️ Cek Mode Lanjut"
-
-                data.append([
-                    i+1, round(T_approx, 3), round(f_approx, 2), 
-                    round(mass_x, 2), round(sum_Ux, 2), status_x,
-                    round(mass_y, 2), round(sum_Uy, 2), status_y
-                ])
-                
-            columns = [
-                "Mode", "Period (T) [s]", "Freq (f) [Hz]", 
-                "Massa Ux (%)", "Sum Ux (%)", "Status Ux (>=90%)",
-                "Massa Uy (%)", "Sum Uy (%)", "Status Uy (>=90%)"
-            ]
-            df_modal = pd.DataFrame(data, columns=columns)
-            return df_modal
-
-        except Exception as e:
-            st.error(f"Error saat running analisis modal: {e}")
-            return pd.DataFrame()
+        """Belum tersedia: butuh model lengkap dengan massa dan ops.eigen(). Tidak mengarang angka."""
+        return pd.DataFrame()
 
     def check_base_shear_scaling(self, V_statik, V_dinamik_x, V_dinamik_y):
         """
@@ -160,6 +118,14 @@ if __name__ == "__main__":
     # Asumsi: V_statik = 2000 kN, V_din_x = 1800 kN (Gagal), V_din_y = 2100 kN (Lulus)
     df_scale = engine.check_base_shear_scaling(V_statik=2000, V_dinamik_x=1800, V_dinamik_y=2100)
     print(df_scale)
+
+def momen_maks(Mi, Vi, w, L):
+    """Momen mutlak terbesar sepanjang batang berbeban merata w (ke arah -y lokal)."""
+    titik = [0.0, L]
+    if w and 0 < Vi / w < L:
+        titik.append(Vi / w)
+    return max(abs(-Mi + Vi * x - w * x * x / 2) for x in titik)
+
 
 class OpenSeesTruss2D:
     """
@@ -431,15 +397,14 @@ class OpenSeesPortal2D:
             # 6. EKSTRAKSI GAYA DALAM (Aksial & Momen)
             data_hasil = []
             for el in self.elements:
-                forces = ops.basicForce(el['id'])
-                # basicForce untuk 2D Beam: [Gaya Aksial, Momen Node 1, Momen Node 2]
-                axial = forces[0]
-                momen_1 = forces[1]
-                momen_2 = forces[2]
-                
-                # Cari momen terbesar absolut di elemen tersebut
-                max_momen = max(abs(momen_1), abs(momen_2))
-                
+                f = ops.eleResponse(el['id'], 'localForce')  # [N, V, M] ujung i dan j
+                xa, ya = self.nodes[el['n1']]
+                xb, yb = self.nodes[el['n2']]
+                panjang = math.hypot(xb - xa, yb - ya)
+                w = q_load_kn_m * cos_th if 'Rafter' in el['type'] else 0.0
+                axial = max(abs(f[0]), abs(f[3]))
+                max_momen = max(momen_maks(f[2], f[1], w, panjang), abs(f[5]))
+
                 data_hasil.append({
                     "Elemen WF": el['type'],
                     "Gaya Aksial (kN)": round(abs(axial), 2),
@@ -801,15 +766,11 @@ class OpenSeesTemplateGenerator:
             hasil_elemen = []
             
             for el in self.elements:
-                forces = ops.basicForce(el['id']) 
-                if len(forces) >= 6:
-                    axial = forces[0]; momen_kiri = forces[2]; momen_kanan = forces[5]
-                else:
-                    axial = forces[0] if len(forces) > 0 else 0
-                    momen_kiri = forces[1] if len(forces) > 1 else 0
-                    momen_kanan = forces[2] if len(forces) > 2 else 0
-                    
-                max_momen = max(abs(momen_kiri), abs(momen_kanan))
+                f = ops.eleResponse(el['id'], 'localForce')  # [N, V, M] ujung i dan j
+                w = float(q_load_kNm) if 'Balok' in el['Tipe'] else 0.0
+                axial = f[3]  # positif = tarik
+                max_momen = max(momen_maks(f[2], f[1], w, el['L']), abs(f[5]))
+
                 hasil_elemen.append({"Elemen ID": el['id'], "Tipe": el['Tipe'], "Aksial (kN)": round(axial, 2), "Momen Max (kNm)": round(max_momen, 2)})
                 
                 n1, n2 = el['n1'], el['n2']
@@ -844,7 +805,7 @@ class OpenSeesTemplateGenerator:
             
             for el in self.elements:
                 if 'Balok' in el['Tipe']:
-                    ops.eleLoad('-ele', el['id'], '-type', '-beamUniform', -float(q_load_kNm), 0.0, 0.0)
+                    ops.eleLoad('-ele', el['id'], '-type', '-beamUniform', 0.0, -float(q_load_kNm), 0.0)  # Wy, Wz, Wx
                     
             for n_id, pos in self.nodes.items():
                 if pos[0] == 0 and pos[1] > 0:
@@ -866,16 +827,11 @@ class OpenSeesTemplateGenerator:
             hasil_elemen = []
             
             for el in self.elements:
-                forces = ops.basicForce(el['id'])
-                
-                # JARING PENGAMAN: Cegah list index out of range
-                if len(forces) >= 6:
-                    axial = forces[0]; m_z_i = forces[2]; m_z_j = forces[3]; m_y_i = forces[4]; m_y_j = forces[5]
-                else:
-                    axial = forces[0] if len(forces) > 0 else 0
-                    m_y_i = m_z_i = m_y_j = m_z_j = 0
-                
-                max_momen = max(abs(m_y_i), abs(m_z_i), abs(m_y_j), abs(m_z_j))
+                f = ops.eleResponse(el['id'], 'localForce')
+                w = float(q_load_kNm) if el['Tipe'].startswith('Balok') else 0.0
+                axial = f[6]  # positif = tarik
+                max_momen = max(momen_maks(-f[4], f[2], w, el['L']), abs(f[5]), abs(f[10]), abs(f[11]))
+
                 hasil_elemen.append({"Elemen ID": el['id'], "Tipe": el['Tipe'], "Aksial (kN)": round(axial, 2), "Momen Max (kNm)": round(max_momen, 2)})
 
                 n1, n2 = el['n1'], el['n2']
