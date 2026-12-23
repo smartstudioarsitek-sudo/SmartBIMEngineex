@@ -1,3 +1,4 @@
+import math
 import pandas as pd
 import numpy as np
 import streamlit as st
@@ -738,9 +739,21 @@ class OpenSeesTemplateGenerator:
             ops.timeSeries('Linear', 1)
             ops.pattern('Plain', 1, 1)
             
+            beban_batang = {}  # w tegak lurus batang, untuk momen lapangan
+            rangka = any('Atas' in el['Tipe'] for el in self.elements)
             for el in self.elements:
-                if 'Balok' in el['Tipe']:
+                if rangka:
+                    if 'Atas' not in el['Tipe']:
+                        continue  # beban atap hanya pada batang atas
+                    (x1, y1), (x2, y2) = self.nodes[el['n1']], self.nodes[el['n2']]
+                    panjang = math.hypot(x2 - x1, y2 - y1)
+                    c, sn = (x2 - x1) / panjang, (y2 - y1) / panjang
+                    W = float(q_load_kNm) * abs(c)  # q per meter proyeksi horizontal
+                    ops.eleLoad('-ele', el['id'], '-type', '-beamUniform', -W * c, -W * sn)
+                    beban_batang[el['id']] = W * c
+                elif 'Balok' in el['Tipe']:
                     ops.eleLoad('-ele', el['id'], '-type', '-beamUniform', -float(q_load_kNm))
+                    beban_batang[el['id']] = float(q_load_kNm)
                     
             lateral_nodes = [n_id for n_id, pos in self.nodes.items() if pos[0] == 0 and pos[1] > 0]
             if not lateral_nodes:
@@ -767,7 +780,7 @@ class OpenSeesTemplateGenerator:
             
             for el in self.elements:
                 f = ops.eleResponse(el['id'], 'localForce')  # [N, V, M] ujung i dan j
-                w = float(q_load_kNm) if 'Balok' in el['Tipe'] else 0.0
+                w = beban_batang.get(el['id'], 0.0)
                 axial = f[3]  # positif = tarik
                 max_momen = max(momen_maks(f[2], f[1], w, el['L']), abs(f[5]))
 
