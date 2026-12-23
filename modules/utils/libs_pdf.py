@@ -43,8 +43,8 @@ class ProfessionalPDF(FPDF):
         self.set_font('Arial', 'B', 12)
         self.cell(0, 5, 'KONSULTAN PERENCANA STRUKTUR & SIPIL', 0, 1, 'R')
         self.set_font('Arial', '', 8)
-        self.cell(0, 5, 'SmartBIM Enginex System | ISO 19650 Compliant', 0, 1, 'R')
-        self.cell(0, 5, 'Dokumen Teknis Persetujuan Bangunan Gedung (PBG)', 0, 1, 'R')
+        self.cell(0, 5, 'SmartBIM Enginex System', 0, 1, 'R')
+        self.cell(0, 5, 'Draf Dokumen Teknis - Perlu Diperiksa Engineer', 0, 1, 'R')
         
         # Garis Pembatas
         self.set_line_width(0.5)
@@ -61,7 +61,7 @@ class ProfessionalPDF(FPDF):
         self.set_font('Arial', 'I', 8)
         self.set_text_color(128)
         date_str = datetime.now().strftime("%d-%m-%Y %H:%M")
-        self.cell(0, 10, f'Dicetak otomatis oleh AI: {date_str}', 0, 0, 'L')
+        self.cell(0, 10, f'Dicetak otomatis: {date_str}', 0, 0, 'L')
         self.cell(0, 10, f'Halaman {self.page_no()} dari {{nb}}', 0, 0, 'R')
 
 def create_pdf(text_content, title="LAPORAN PERHITUNGAN STRUKTUR"):
@@ -89,7 +89,7 @@ def create_pdf(text_content, title="LAPORAN PERHITUNGAN STRUKTUR"):
     pdf.ln(15)
     
     col_w = 60
-    pdf.cell(col_w, 10, "Dibuat Oleh (Drafter AI)", 0, 0, 'C')
+    pdf.cell(col_w, 10, "Dibuat Oleh (Drafter)", 0, 0, 'C')
     pdf.cell(col_w, 10, "Diperiksa (Engineer)", 0, 0, 'C')
     pdf.cell(col_w, 10, "Disetujui (Principal)", 0, 1, 'C')
     
