@@ -47,40 +47,32 @@ def hitung_respon_spektrum(Ss, S1, kelas_situs):
     # Kelas Situs: SA(Batuan Keras) s/d SE(Tanah Lunak)
     
     # Logic Fa Sederhana (Interpolasi Linear pendekatan)
-    def get_Fa(Ss, site):
-        if site == 'SA': return 0.8
-        if site == 'SB': return 1.0
-        if site == 'SC': # Tanah Keras
-            if Ss <= 0.25: return 1.2
-            if Ss >= 1.0: return 1.0
-            return 1.2 - ((Ss-0.25)/0.75)*0.2
-        if site == 'SD': # Tanah Sedang
-            if Ss <= 0.25: return 1.6
-            if Ss >= 1.0: return 1.1 # Revisi SNI 2019 (sebelumnya 1.0)
-            return 1.6 - ((Ss-0.25)/0.75)*0.5
-        if site == 'SE': # Tanah Lunak
-            if Ss <= 0.25: return 2.5
-            if Ss >= 1.0: return 0.9
-            return 2.5 - ((Ss-0.25)/0.75)*1.6
-        return 1.0
+    # SNI 1726:2019 Tabel 6 (Fa) dan Tabel 7 (Fv), interpolasi linier.
+    # SB = batuan dengan pengukuran Vs; tanpa pengukuran, SNI meminta Fa = Fv = 1,0.
+    ss_tab = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5]
+    fa_tab = {"SA": [0.8] * 6, "SB": [0.9] * 6,
+              "SC": [1.3, 1.3, 1.2, 1.2, 1.2, 1.2],
+              "SD": [1.6, 1.4, 1.2, 1.1, 1.0, 1.0],
+              "SE": [2.4, 1.7, 1.3, 1.1, 0.9, 0.8]}
+    s1_tab = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    fv_tab = {"SA": [0.8] * 6, "SB": [0.8] * 6,
+              "SC": [1.5, 1.5, 1.5, 1.5, 1.5, 1.4],
+              "SD": [2.4, 2.2, 2.0, 1.9, 1.8, 1.7],
+              "SE": [4.2, 3.3, 2.8, 2.4, 2.2, 2.0]}
 
-    # Logic Fv Sederhana
+    def interp(x, xs, ys):
+        if x <= xs[0]:
+            return ys[0]
+        for x1, x2, y1, y2 in zip(xs, xs[1:], ys, ys[1:]):
+            if x <= x2:
+                return y1 + (y2 - y1) * (x - x1) / (x2 - x1)
+        return ys[-1]
+
+    def get_Fa(Ss, site):
+        return interp(Ss, ss_tab, fa_tab[site])
+
     def get_Fv(S1, site):
-        if site == 'SA': return 0.8
-        if site == 'SB': return 1.0
-        if site == 'SC':
-            if S1 <= 0.1: return 1.7
-            if S1 >= 0.5: return 1.3
-            return 1.7 - ((S1-0.1)/0.4)*0.4
-        if site == 'SD':
-            if S1 <= 0.1: return 2.4
-            if S1 >= 0.5: return 1.5 # Perhatikan Pasal Keruntuhan
-            return 2.4 - ((S1-0.1)/0.4)*0.9
-        if site == 'SE':
-            if S1 <= 0.1: return 3.5
-            if S1 >= 0.5: return 2.4
-            return 3.5 - ((S1-0.1)/0.4)*1.1
-        return 1.0
+        return interp(S1, s1_tab, fv_tab[site])
 
     Fa = get_Fa(Ss, kelas_situs)
     Fv = get_Fv(S1, kelas_situs)
