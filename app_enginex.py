@@ -3430,82 +3430,106 @@ elif selected_menu == "📑 Laporan RAB 5D":
     # =========================================================
     # 3. KALKULASI RAB ONLINE (THE TRUE SMART MATCHER V3)
     # =========================================================
-    with st.spinner("🤖 AI sedang mengawinkan Volume BIM dengan Database AHSP PUPR..."):
-        df_rab = df_boq_aktual.copy()
-        
-        # Simulasi IKK BPS
-        ikk_multiplier = 1.0
-        if "papua" in lokasi_proyek.lower(): ikk_multiplier = 1.45
-        elif "maluku" in lokasi_proyek.lower(): ikk_multiplier = 1.25
-        elif "kalimantan" in lokasi_proyek.lower(): ikk_multiplier = 1.15
-        
-        # Ambil daftar SEMUA Uraian Pekerjaan dari Supabase untuk "Kamus" NLP
-        daftar_uraian_ahsp = db_ahsp['Uraian Pekerjaan'].astype(str).tolist()
+    df_rab = df_boq_aktual.reset_index(drop=True).copy()
+    if 'Satuan' not in df_rab.columns:
+        df_rab['Satuan'] = ""
 
-        def ai_ahsp_matcher(nama_pekerjaan_revit):
-            """Fungsi NLP sesungguhnya untuk menjodohkan kata bahasa Inggris Revit ke bahasa Indonesia PUPR"""
-            nama_lower = str(nama_pekerjaan_revit).lower()
-            
-            # --- 1. PRE-PROCESSING (Jembatan Bahasa) ---
-            kata_pencarian = nama_lower
-            if any(k in nama_lower for k in ["concrete", "cast in situ"]): kata_pencarian = "beton bertulang"
-            elif any(k in nama_lower for k in ["brick", "wall"]): kata_pencarian = "pasangan dinding bata merah"
-            elif "ceramic" in nama_lower or "tile" in nama_lower: kata_pencarian = "pasangan lantai ubin keramik"
-            elif "roof" in nama_lower: kata_pencarian = "penutup atap genteng"
-            elif "wood" in nama_lower: kata_pencarian = "pekerjaan kayu"
-            elif "paint" in nama_lower: kata_pencarian = "pengecatan"
-            elif "door" in nama_lower or "window" in nama_lower or "aluminium" in nama_lower: kata_pencarian = "kusen pintu jendela aluminium"
-            elif "steel" in nama_lower: kata_pencarian = "struktur baja profil"
-            
-            # --- 2. NLP FUZZY MATCHING (Levenshtein Distance) ---
-            # Mencari tingkat kemiripan kata di atas 50%
-            best_match, score = get_best_ahsp_match(kata_pencarian, daftar_uraian_ahsp, threshold=50)
-            
-            # --- 3. AMBIL HARGA JIKA KETEMU JODOHNYA ---
-            if best_match:
-                # Cari baris yang Uraiannya persis sama dengan best_match
-                baris_ahsp = db_ahsp[db_ahsp['Uraian Pekerjaan'] == best_match].iloc[0]
-                
-                harga_dasar = float(baris_ahsp.get('Harga Satuan (Rp)', 0.0))
-                
-                # Di Supabase, kita tadi tidak menyimpan kode untuk "Utama", jadi kita pakai "-" saja
-                kode_ahsp = "-" 
-                satuan = str(baris_ahsp.get('Satuan', "Unit"))
-                uraian_asli = str(baris_ahsp.get('Uraian Pekerjaan', best_match))
-                
-                harga_terkoreksi = harga_dasar * ikk_multiplier
-                return pd.Series([kode_ahsp, uraian_asli, satuan, harga_terkoreksi, score])
-            
-            # --- 4. FALLBACK (JIKA BENAR-BENAR GAGAL KETEMU) ---
-            # Jangan asumsikan harga! Beri nilai 0 agar mencolok, 
-            # lalu nanti di UI kita beri tombol agar user menginput secara manual.
-            return pd.Series(["-", f"⚠️ {nama_pekerjaan_revit} (HARGA TIDAK DITEMUKAN - INPUT MANUAL)", "m3", 0.0, 0])
-            
-        # Eksekusi AI Matcher ke seluruh baris RAB
-        df_rab[['Kode AHSP', 'Uraian AHSP 182', 'Satuan', 'Harga Satuan (Rp)', 'Akurasi NLP (%)']] = df_rab['Nama'].apply(ai_ahsp_matcher)
-        df_rab['Total Harga (Rp)'] = pd.to_numeric(df_rab['Volume'], errors='coerce').fillna(0) * pd.to_numeric(df_rab['Harga Satuan (Rp)'], errors='coerce').fillna(0)
-        
-        # Susun ulang kolom agar rapi (Sembunyikan Akurasi NLP)
-        df_rab = df_rab[['Kode AHSP', 'Kategori', 'Uraian AHSP 182', 'Volume', 'Satuan', 'Harga Satuan (Rp)', 'Total Harga (Rp)']]
-        
-        # Hitung Grand Total & Margin (Sesuai SE DJBK 30/2025 & UU HPP)
-        total_rab_fisik = df_rab['Total Harga (Rp)'].sum()
-        
-        # 1. Tambahkan Overhead & Profit (Misal kita set 10% untuk kewajaran)
-        # Nanti Anda bisa buat slider di UI agar user bisa memilih (0% - 15%)
-        overhead_profit = total_rab_fisik * 0.10 
-        
-        total_sebelum_pajak = total_rab_fisik + overhead_profit
-        
-        # 2. PPN Efektif 2025 adalah 12%
-        ppn = total_sebelum_pajak * 0.12 
-        
-        grand_total = total_sebelum_pajak + ppn 
-           
+    # Faktor lokasi (angka simulasi, BUKAN data IKK BPS resmi)
+    ikk_multiplier = 1.0
+    if "papua" in lokasi_proyek.lower(): ikk_multiplier = 1.45
+    elif "maluku" in lokasi_proyek.lower(): ikk_multiplier = 1.25
+    elif "kalimantan" in lokasi_proyek.lower(): ikk_multiplier = 1.15
 
-    # =========================================================
-    # 3. RENDER UI 8 TAB SESUAI REQUEST
-    # =========================================================
+    st.markdown("### 🔎 Pilih AHSP untuk setiap pekerjaan")
+    st.caption("Saran teratas ada di urutan pertama daftar, tetapi tidak dipilih otomatis. Ketik di kotak untuk mencari.")
+    uraian_db = db_ahsp['Uraian Pekerjaan'].astype(str).tolist()
+    data_db = {str(r['Uraian Pekerjaan']): r for _, r in db_ahsp.iterrows()}
+
+    def norm_satuan(x):
+        return str(x).lower().replace('²', '2').replace('³', '3').replace("'", '').replace(' ', '').rstrip('.')
+
+    def label(u):
+        if not u:
+            return "— belum dipilih —"
+        r = data_db[u]
+        return f"{u} | {r['Satuan']} | Rp {float(r['Harga Satuan (Rp)']):,.0f}"
+
+    tersimpan = st.session_state.setdefault('pilihan_ahsp', {})
+    hasil_pilih, belum = [], []
+    for i, row in df_rab.iterrows():
+        nama, satuan_boq = str(row['Nama']), str(row['Satuan'])
+        kunci = f"{row['Kategori']}|{nama}|{satuan_boq}"
+        saran = [c[0] for c in process.extractBests(nama, uraian_db, scorer=fuzz.token_set_ratio, limit=8)]
+        opsi = [""] + saran + [u for u in data_db if u not in saran]
+        widget = f"ahsp_{kunci}"
+        if widget not in st.session_state:  # pulihkan pilihan setelah pindah menu
+            awal = tersimpan.get(kunci, "")
+            st.session_state[widget] = awal if awal in opsi else ""
+        pilih = st.selectbox(f"{nama} ({row['Volume']:g} {satuan_boq})", opsi, format_func=label, key=widget)
+        tersimpan[kunci] = pilih
+        if not pilih:
+            belum.append(nama)
+            continue
+        r = data_db[pilih]
+        if satuan_boq and norm_satuan(satuan_boq) != norm_satuan(r['Satuan']):
+            st.error(f"Satuan tidak sama: volume dalam {satuan_boq}, AHSP dalam {r['Satuan']}.")
+            belum.append(nama)
+            continue
+        hasil_pilih.append((i, pilih, r['Satuan'], float(r['Harga Satuan (Rp)']) * ikk_multiplier))
+
+    if belum:
+        st.warning(f"⚠️ {len(belum)} pekerjaan belum punya AHSP yang sesuai. RAB dan cetak dokumen muncul setelah semuanya dipilih.")
+        st.stop()
+
+    for i, uraian, satuan, harga in hasil_pilih:
+        df_rab.loc[i, 'Uraian AHSP 182'] = uraian
+        df_rab.loc[i, 'Satuan'] = satuan
+        df_rab.loc[i, 'Harga Satuan (Rp)'] = harga
+    df_rab['Kode AHSP'] = "-"
+    df_rab['Total Harga (Rp)'] = pd.to_numeric(df_rab['Volume'], errors='coerce').fillna(0) * df_rab['Harga Satuan (Rp)']
+    df_rab = df_rab[['Kode AHSP', 'Kategori', 'Uraian AHSP 182', 'Volume', 'Satuan', 'Harga Satuan (Rp)', 'Total Harga (Rp)']]
+    total_rab_fisik = df_rab['Total Harga (Rp)'].sum()
+
+    persen_oh = st.number_input("Overhead & Profit (%)", 0.0, 15.0, 10.0, 0.5, key="persen_oh",
+                                help="Isi 0 bila harga AHSP sudah termasuk overhead & profit.")
+    overhead_profit = total_rab_fisik * persen_oh / 100
+
+    estimasi_pekerja = max(5, int(total_rab_fisik / 75000000))
+    estimasi_hari = max(30, int((total_rab_fisik / 1000000000) * 90))
+
+    # Kalkulasi per item (Rasionalisasi Bottom-Up)
+    biaya_bpjs = total_rab_fisik * 0.005 # 0.5% fix dari nilai fisik
+    biaya_apd = estimasi_pekerja * 350000 # Rp 350k/paket APD per pekerja
+    biaya_apk = (total_rab_fisik * 0.002) # Jaring pengaman, scafolding, dll
+    biaya_personel = 5000000 * (estimasi_hari / 30) # Gaji Ahli K3 Rp 5jt/bulan
+    biaya_rambu = max(500000, estimasi_pekerja * 50000)
+    biaya_p3k = max(300000, estimasi_pekerja * 25000)
+    biaya_dokumen = 1500000 # Fixed base cost untuk printing RKK
+    biaya_sosialisasi = estimasi_pekerja * 20000 # Spanduk & safety induction
+
+    data_smkk = [
+        {"No": 1, "Item SMKK": "Penyiapan Dokumen RK3K", "Vol/Satuan": "1 Ls", "Biaya (Rp)": biaya_dokumen},
+        {"No": 2, "Item SMKK": "Sosialisasi, Promosi, & Pelatihan", "Vol/Satuan": f"{estimasi_pekerja} Orang", "Biaya (Rp)": biaya_sosialisasi},
+        {"No": 3, "Item SMKK": "Alat Pelindung Kerja (APK)", "Vol/Satuan": "Proporsional Fisik", "Biaya (Rp)": biaya_apk},
+        {"No": 4, "Item SMKK": "Alat Pelindung Diri (APD)", "Vol/Satuan": f"{estimasi_pekerja} Set", "Biaya (Rp)": biaya_apd},
+        {"No": 5, "Item SMKK": "Asuransi & Perizinan (BPJS)", "Vol/Satuan": "0.5% Nilai Proyek", "Biaya (Rp)": biaya_bpjs},
+        {"No": 6, "Item SMKK": "Personel Manajerial K3", "Vol/Satuan": f"{estimasi_hari/30:.1f} OB", "Biaya (Rp)": biaya_personel},
+        {"No": 7, "Item SMKK": "Fasilitas Kesehatan (P3K)", "Vol/Satuan": "1 Paket", "Biaya (Rp)": biaya_p3k},
+        {"No": 8, "Item SMKK": "Rambu-Rambu & Barikade", "Vol/Satuan": "1 Paket", "Biaya (Rp)": biaya_rambu},
+        {"No": 9, "Item SMKK": "Lain-lain Terkait Risiko K3", "Vol/Satuan": "-", "Biaya (Rp)": 0},
+    ]
+    df_smkk = pd.DataFrame(data_smkk)
+    total_smkk = df_smkk['Biaya (Rp)'].sum()
+    # PPN efektif 11% (12% x DPP 11/12, PMK 131/2024)
+    total_sebelum_pajak = total_rab_fisik + overhead_profit + total_smkk
+    ppn = total_sebelum_pajak * 0.11
+    grand_total = total_sebelum_pajak + ppn
+    rekap = [("A. Total Biaya Fisik", total_rab_fisik),
+             (f"B. Overhead & Profit ({persen_oh:g}%)", overhead_profit),
+             ("C. Biaya SMKK", total_smkk),
+             ("D. PPN (efektif 11%)", ppn),
+             ("E. GRAND TOTAL", grand_total)]
+
     tab_bim, tab_boq, tab_rab_ui, tab_rekap, tab_ahsp, tab_smkk, tab_tkdn, tab_hsd = st.tabs([
         "🧊 1. Model IFC", "🧱 2. BOQ", "💰 3. RAB", "📊 4. Rekap", "📋 5. AHSP 182", "👷 6. SMKK", "🇮🇩 7. TKDN", "📈 8. HSD (IKK BPS)"
     ])
@@ -3536,10 +3560,7 @@ elif selected_menu == "📑 Laporan RAB 5D":
 
     with tab_rekap:
         st.markdown("**Rekapitulasi & Grand Total Proyek:**")
-        c_r1, c_r2, c_r3 = st.columns(3)
-        c_r1.metric("A. Total Biaya Fisik", f"Rp {total_rab_fisik:,.0f}")
-        c_r2.metric("B. Pajak (PPN 11%)", f"Rp {ppn:,.0f}")
-        c_r3.metric("C. GRAND TOTAL Pagu", f"Rp {grand_total:,.0f}")
+        st.table(pd.DataFrame([(u, f"Rp {v:,.0f}") for u, v in rekap], columns=["Uraian", "Nilai"]))
 
     with tab_ahsp:
         st.markdown("**Daftar Analisa Harga Satuan Pekerjaan (AHSP) Yang Digunakan:**")
@@ -3552,32 +3573,6 @@ elif selected_menu == "📑 Laporan RAB 5D":
         
         # Asumsi Durasi Proyek & Pekerja Harian berdasar skala nilai proyek
         # (Rp 1 Miliar ~ 15 Pekerja Aktif ~ 90 Hari Kerja)
-        estimasi_pekerja = max(5, int(total_rab_fisik / 75000000))
-        estimasi_hari = max(30, int((total_rab_fisik / 1000000000) * 90))
-        
-        # Kalkulasi per item (Rasionalisasi Bottom-Up)
-        biaya_bpjs = total_rab_fisik * 0.005 # 0.5% fix dari nilai fisik
-        biaya_apd = estimasi_pekerja * 350000 # Rp 350k/paket APD per pekerja
-        biaya_apk = (total_rab_fisik * 0.002) # Jaring pengaman, scafolding, dll
-        biaya_personel = 5000000 * (estimasi_hari / 30) # Gaji Ahli K3 Rp 5jt/bulan
-        biaya_rambu = max(500000, estimasi_pekerja * 50000)
-        biaya_p3k = max(300000, estimasi_pekerja * 25000)
-        biaya_dokumen = 1500000 # Fixed base cost untuk printing RKK
-        biaya_sosialisasi = estimasi_pekerja * 20000 # Spanduk & safety induction
-        
-        data_smkk = [
-            {"No": 1, "Item SMKK": "Penyiapan Dokumen RK3K", "Vol/Satuan": "1 Ls", "Biaya (Rp)": biaya_dokumen},
-            {"No": 2, "Item SMKK": "Sosialisasi, Promosi, & Pelatihan", "Vol/Satuan": f"{estimasi_pekerja} Orang", "Biaya (Rp)": biaya_sosialisasi},
-            {"No": 3, "Item SMKK": "Alat Pelindung Kerja (APK)", "Vol/Satuan": "Proporsional Fisik", "Biaya (Rp)": biaya_apk},
-            {"No": 4, "Item SMKK": "Alat Pelindung Diri (APD)", "Vol/Satuan": f"{estimasi_pekerja} Set", "Biaya (Rp)": biaya_apd},
-            {"No": 5, "Item SMKK": "Asuransi & Perizinan (BPJS)", "Vol/Satuan": "0.5% Nilai Proyek", "Biaya (Rp)": biaya_bpjs},
-            {"No": 6, "Item SMKK": "Personel Manajerial K3", "Vol/Satuan": f"{estimasi_hari/30:.1f} OB", "Biaya (Rp)": biaya_personel},
-            {"No": 7, "Item SMKK": "Fasilitas Kesehatan (P3K)", "Vol/Satuan": "1 Paket", "Biaya (Rp)": biaya_p3k},
-            {"No": 8, "Item SMKK": "Rambu-Rambu & Barikade", "Vol/Satuan": "1 Paket", "Biaya (Rp)": biaya_rambu},
-            {"No": 9, "Item SMKK": "Lain-lain Terkait Risiko K3", "Vol/Satuan": "-", "Biaya (Rp)": 0},
-        ]
-        df_smkk = pd.DataFrame(data_smkk)
-        total_smkk = df_smkk['Biaya (Rp)'].sum()
         
         st.dataframe(df_smkk.style.format({'Biaya (Rp)': 'Rp {:,.0f}'}), use_container_width=True)
         st.success(f"👷 Total Anggaran Valid SMKK: **Rp {total_smkk:,.0f}** (Dikalibrasi untuk {estimasi_pekerja} pekerja selama {estimasi_hari} hari)")
@@ -3652,12 +3647,12 @@ elif selected_menu == "📑 Laporan RAB 5D":
             
             col_t1, col_t2 = st.columns(2)
             col_t1.metric("Total Nilai KDN (Rp)", f"Rp {total_kdn_proyek:,.0f}")
-            col_t2.metric("Tingkat Komponen Dalam Negeri (TKDN)", f"{persentase_tkdn:.2f} %", "Terverifikasi Bottom-Up")
+            col_t2.metric("Tingkat Komponen Dalam Negeri (TKDN)", f"{persentase_tkdn:.2f} %", "Perkiraan")
             
             if persentase_tkdn < 40:
                 st.error("⚠️ Peringatan Audit: TKDN Proyek di bawah standar wajib minimum Pemerintah (40%).")
             else:
-                st.success("✅ Sertifikasi Aman: TKDN Proyek memenuhi standar minimum 40% (Surat Edaran Bersama LKPP - Kemenperin).")
+                st.success("Perkiraan di atas 40%. Ini bukan sertifikasi TKDN.")
         else:
             st.info("Data RAB Kosong.")
     
@@ -3691,11 +3686,7 @@ elif selected_menu == "📑 Laporan RAB 5D":
                     # Gunakan Pandas ExcelWriter untuk mencetak langsung data yang SUDAH MATANG dari layar
                     with pd.ExcelWriter(output) as writer:
                         # Tab 1: Rekapitulasi
-                        df_rekap = pd.DataFrame({
-                            "NO": [1, 2, 3],
-                            "URAIAN PEKERJAAN": ["A. Total Biaya Fisik Struktur", "B. Pajak Pertambahan Nilai (PPN 12%)", "C. GRAND TOTAL PAGU"],
-                            "TOTAL BIAYA (Rp)": [total_rab_fisik, ppn, grand_total]
-                        })
+                        df_rekap = pd.DataFrame(rekap, columns=["URAIAN", "TOTAL BIAYA (Rp)"])
                         df_rekap.to_excel(writer, sheet_name="1. Rekap", index=False)
                         
                         # Tab 2: RAB Utama
@@ -3739,21 +3730,23 @@ elif selected_menu == "📑 Laporan RAB 5D":
                     laporan_teks = f"""
 LAPORAN RENCANA ANGGARAN BIAYA (RAB)
 Proyek: {nama_proyek.upper()}
-Lokasi Indeks BPS: {lokasi_proyek}
+Lokasi: {lokasi_proyek}
 
 A. REKAPITULASI BIAYA
-1. Total Biaya Fisik Struktur: Rp {total_rab_fisik:,.2f}
-2. Pajak Pertambahan Nilai (PPN 12%): Rp {ppn:,.2f}
-3. Grand Total Estimasi Biaya: Rp {grand_total:,.2f}
+1. Total Biaya Fisik: Rp {total_rab_fisik:,.2f}
+2. Overhead & Profit ({persen_oh:g}%): Rp {overhead_profit:,.2f}
+3. Biaya SMKK: Rp {total_smkk:,.2f}
+4. PPN (efektif 11%): Rp {ppn:,.2f}
+5. Grand Total Estimasi Biaya: Rp {grand_total:,.2f}
 
 B. BIAYA SISTEM MANAJEMEN KESELAMATAN KONSTRUKSI (SMKK)
 Total Anggaran SMKK: Rp {total_smkk:,.2f}
 
 C. TINGKAT KOMPONEN DALAM NEGERI (TKDN)
-Estimasi Kandungan Lokal: {persentase_tkdn:.2f}% (Memenuhi syarat minimum Pemerintah > 40%)
+Perkiraan kandungan lokal: {persentase_tkdn:.2f}% (asumsi proporsi, bukan perhitungan TKDN resmi)
 
 D. CATATAN AUDITOR:
-Data RAB ini diekstrak langsung dari pemodelan BIM 3D (Format IFC) menggunakan SmartBIM Engineex dan dikalibrasi terhadap database Indeks Kemahalan Konstruksi (IKK) BPS wilayah {lokasi_proyek}.
+Volume berasal dari data BOQ yang diunggah. Item AHSP dipilih oleh pengguna. Draf ini perlu diperiksa oleh estimator sebelum digunakan.
                     """
                     
                     # Coba gunakan fungsi dari libs_pdf (jika lebih canggih) atau fungsi lokal create_pdf
