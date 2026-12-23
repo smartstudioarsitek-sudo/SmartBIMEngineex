@@ -147,8 +147,15 @@ def get_ahsp_from_supabase():
     
     try:
         # Ganti "master_ahsp" menjadi "ahsp_master"
-        response = supabase.table("ahsp_master").select("*").eq("jenis_komponen", "Utama").execute()
-        data_ahsp = response.data
+        data_ahsp = []
+        while True:  # Supabase membatasi jumlah baris per permintaan
+            mulai = len(data_ahsp)
+            bagian = (supabase.table("ahsp_master").select("*")
+                      .eq("jenis_komponen", "Utama").order("id")
+                      .range(mulai, mulai + 999).execute().data)
+            if not bagian:
+                break
+            data_ahsp.extend(bagian)
         
         # Ubah formatnya menjadi dictionary agar langsung cocok dengan mesin NLP kita
         dict_ahsp = {}
