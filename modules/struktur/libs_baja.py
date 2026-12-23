@@ -17,6 +17,8 @@ class SNI_Steel_2020:
         
         if P_yield == 0: alpha = 0
         else: alpha = P_required / P_yield
+        if alpha > 1.0:
+            raise ValueError(f"Pr ({P_required:g} kN) melebihi Py ({P_yield:g} kN): penampang kelebihan beban.")
         
         # 2. Hitung Tau_b (Faktor Reduksi Kekakuan Inelastis) - Pasal C2.3(b)
         # Jika alpha <= 0.5 -> Tau_b = 1.0
