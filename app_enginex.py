@@ -3537,6 +3537,25 @@ elif selected_menu == "📑 Laporan RAB 5D":
         {"No": 8, "Item SMKK": "Rambu-Rambu & Barikade", "Vol/Satuan": "1 Paket", "Biaya (Rp)": biaya_rambu},
         {"No": 9, "Item SMKK": "Lain-lain Terkait Risiko K3", "Vol/Satuan": "-", "Biaya (Rp)": 0},
     ]
+    ubahan = st.session_state.setdefault('smkk_ubahan', {})
+    with st.expander("👷 Ubah biaya SMKK (angka awal hanya perkiraan)"):
+        if st.button("↩️ Kembalikan ke perkiraan awal", key="smkk_reset"):
+            ubahan.clear()
+            for k in [k for k in st.session_state if str(k).startswith("smkk_nilai_")]:
+                del st.session_state[k]
+        for item in data_smkk:
+            no, awal = item["No"], round(float(item["Biaya (Rp)"]), 2)
+            # kunci memuat angka awal supaya perkiraan ikut berubah bila biaya fisik berubah
+            widget = f"smkk_nilai_{no}_{awal}"
+            if widget not in st.session_state:
+                st.session_state[widget] = float(ubahan.get(no, awal))
+            nilai = st.number_input(f"{item['Item SMKK']} (Rp)", min_value=0.0, step=50000.0, key=widget)
+            if abs(nilai - awal) > 0.005:
+                ubahan[no] = nilai
+                item["Vol/Satuan"] = "Diisi manual"
+            else:
+                ubahan.pop(no, None)
+            item["Biaya (Rp)"] = nilai
     df_smkk = pd.DataFrame(data_smkk)
     total_smkk = df_smkk['Biaya (Rp)'].sum()
     # PPN efektif 11% (12% x DPP 11/12, PMK 131/2024)
