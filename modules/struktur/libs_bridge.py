@@ -78,11 +78,12 @@ class SNI_Bridge_Loader:
         M_DL = 1/8 * q_total_DL * self.L**2
         
         # --- 3. KOMBINASI PEMBEBANAN (KUAT I) ---
-        # SNI 1725 Tabel 1 (Faktor Beban)
-        # U = 1.1*DL_profil + 1.3*DL_SDL + 1.8*LL
-        # Untuk simplifikasi di aplikasi ini, kita pukul rata DL faktor 1.3
-        
-        Mu_Total = (1.3 * M_DL) + (1.8 * M_LL)
+        # Faktor beban ultimit SNI 1725:2016: baja 1,1; beton cor di tempat 1,3;
+        # beban mati tambahan (aspal dan SIDL) 2,0; lajur "D" 1,8
+        M_baja = 1/8 * q_sw_baja * self.L**2
+        M_pelat = 1/8 * 4.8 * jarak_gelagar * self.L**2
+        M_tambahan = 1/8 * (1.1 + beban_mati_tambahan_kpa) * jarak_gelagar * self.L**2
+        Mu_Total = 1.1 * M_baja + 1.3 * M_pelat + 2.0 * M_tambahan + 1.8 * M_LL
         
         return {
             "M_DL": M_DL,
