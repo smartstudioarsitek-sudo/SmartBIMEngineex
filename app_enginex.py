@@ -1932,7 +1932,7 @@ elif selected_menu == "🏗️ Audit Struktur":
                     
                     m1, m2, m3 = st.columns(3)
                     status_aman = hasil.get('Status','-')
-                    m1.metric("Status Keamanan", status_aman, delta="OK" if "AMAN" in status_aman else "-BAHAYA", delta_color="normal" if "AMAN" in status_aman else "inverse")
+                    m1.metric("Status Keamanan", status_aman, delta="OK" if "AMAN" in status_aman else "-BAHAYA", delta_color="normal")
                     m2.metric("Rasio DCR", f"{hasil.get('DCR_Ratio',0)} x")
                     m3.metric("Kapasitas Max", f"{hasil.get('Kapasitas_Max (kN)', 0)} kN")
                     
