@@ -28,6 +28,13 @@ def gempa():
             kode_situs = kelas_situs.split()[0]
             hasil_gempa = hitung_respon_spektrum(Ss_input, S1_input, kode_situs)
             st.info(f"📊 **Parameter Desain:**\n\n**SDS = {hasil_gempa['SDS']:.3f} g**\n\n**SD1 = {hasil_gempa['SD1']:.3f} g**")
+            st.caption(f"Fa = {hasil_gempa['Fa']:.3f}, Fv = {hasil_gempa['Fv']:.3f} (SNI 1726:2019). "
+                       "Ss dan S1 per kota hanya perkiraan; ambil dari peta gempa resmi sesuai koordinat.")
+            if kode_situs == "SB":
+                st.caption("SB tanpa pengukuran Vs: SNI meminta Fa = Fv = 1,0.")
+            if (kode_situs == "SE" and Ss_input >= 1.0) or (kode_situs in ("SD", "SE") and S1_input >= 0.2):
+                st.warning("Kondisi ini dapat mensyaratkan analisis respons situs-spesifik atau ketentuan "
+                           "pengecualian. Periksa SNI 1726:2019 sebelum memakai nilai ini.")
 
     st.divider()
 
@@ -487,9 +494,11 @@ def baja():
                 if st.button("🔄 Hitung Reduksi Kekakuan (Tau_b)"):
                     baja_eng = sys.modules['libs_baja'].SNI_Steel_2020(fy=fy_baja)
                     # Asumsi I dan A dummy untuk mendapatkan nilai Tau_b saja
-                    EI_red, EA_red, tau_b, trace = baja_eng.hitung_kekakuan_dam(I_profil=1000, A_profil=10, P_required=p_req, P_yield=p_yield)
-                    st.info(f"**Trace Perhitungan:** {trace}")
-                    st.metric("Faktor Reduksi (\u03c4_b)", f"{tau_b:.3f}")
+                    try:
+                        EI_red, EA_red, tau_b, trace = baja_eng.hitung_kekakuan_dam(I_profil=1000, A_profil=10, P_required=p_req, P_yield=p_yield)
+                        st.metric("Faktor Reduksi (\u03c4_b)", f"{tau_b:.3f}")
+                    except ValueError as e:
+                        st.error(str(e))
 
         # =========================================================
         # TAB 2: JEMBATAN BAJA (SNI 1725:2016)
