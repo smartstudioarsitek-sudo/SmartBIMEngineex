@@ -1,10 +1,75 @@
 """Halaman sumber daya air: Irigasi, Bendung, Hidrologi."""
+import io
 import sys
 
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+
+
+CONTOH_HUJAN = "85.5, 92.1, 105.4, 78.2, 115.0, 99.5, 88.0, 140.2, 110.5, 95.0"
+
+
+def buat_template_hujan():
+    """Template Excel: satu baris per tahun."""
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        pd.DataFrame({"Tahun": range(2016, 2026), "Curah_Hujan_Maks_mm": [None] * 10}).to_excel(
+            w, sheet_name="Data", index=False)
+        pd.DataFrame({"Petunjuk": [
+            "Isi sheet Data: curah hujan HARIAN MAKSIMUM (mm) untuk setiap tahun. Ubah tahunnya bila perlu.",
+            "Minimal 10 tahun disarankan. Baris kosong diabaikan.",
+            "Alternatif data harian: ganti judul kolom menjadi Tanggal dan Curah_Hujan_mm.",
+            "Kode BMKG 8888 (tidak terukur) dan 9999 (tidak ada data) diabaikan.",
+            "Catat nama stasiun dan sumber data untuk laporan."]}).to_excel(
+            w, sheet_name="Petunjuk", index=False)
+    return buf.getvalue()
+
+
+def baca_data_hujan(f):
+    """Kembalikan (daftar hujan harian maksimum tahunan, catatan)."""
+    if f.name.lower().endswith(".csv"):
+        df = pd.read_csv(f, sep=None, engine="python")
+    else:
+        df = pd.read_excel(f)
+    df.columns = [str(c).strip().lower() for c in df.columns]
+    catatan = []
+
+    def angka(kolom):
+        teks = df[kolom].astype(str).str.strip().str.replace(",", ".", regex=False)
+        v = pd.to_numeric(teks, errors="coerce")
+        isi = df[kolom].notna() & ~teks.isin(["", "-"])
+        if (isi & v.isna()).any():
+            catatan.append("Ada isian yang bukan angka dan diabaikan.")
+        return v.where((v >= 0) & ~v.isin([8888, 9999]))
+
+    if {"tahun", "curah_hujan_maks_mm"} <= set(df.columns):
+        df["v"] = angka("curah_hujan_maks_mm")
+        d = df.dropna(subset=["tahun", "v"])
+        if d["tahun"].duplicated().any():
+            raise ValueError("ada tahun yang tertulis dua kali")
+        hasil = d.sort_values("tahun")["v"]
+    elif {"tanggal", "curah_hujan_mm"} <= set(df.columns):
+        df["v"] = angka("curah_hujan_mm")
+        df["tgl"] = pd.to_datetime(df["tanggal"], dayfirst=not pd.api.types.is_datetime64_any_dtype(df["tanggal"]),
+                                   errors="coerce")
+        d = df.dropna(subset=["tgl", "v"])
+        g = d.groupby(d["tgl"].dt.year)["v"]
+        hasil = g.max()
+        kurang = [str(t) for t, jml in g.count().items() if jml < 330]
+        if kurang:
+            catatan.append("Data harian tidak lengkap pada tahun: " + ", ".join(kurang) +
+                           ". Nilai maksimumnya bisa terlalu kecil.")
+    else:
+        raise ValueError("judul kolom harus Tahun & Curah_Hujan_Maks_mm, atau Tanggal & Curah_Hujan_mm")
+
+    nilai = [float(v) for v in hasil if v > 0]
+    if len(nilai) < 2:
+        raise ValueError("data kurang dari 2 tahun")
+    if len(nilai) < 10:
+        catatan.append(f"Hanya {len(nilai)} tahun data. Disarankan minimal 10 tahun.")
+    return nilai, catatan
 
 
 def irigasi():
@@ -224,36 +289,33 @@ def hidrologi():
         with tab_banjir:
             st.markdown("Evaluasi Debit Banjir Rencana (SNI 2415:2016)")
 
-            # --- [FITUR BARU] DATABASE HISTORIS BMKG (MOCK-UP API) ---
-            db_hujan_bmkg = {
-                "Manual Input (Custom)": "85.5, 92.1, 105.4, 78.2, 115.0, 99.5, 88.0, 140.2, 110.5, 95.0",
-                "☁️ Stasiun Meteorologi Fatmawati Soekarno (Bengkulu)": "125.4, 110.2, 145.5, 98.4, 132.0, 150.5, 115.8, 140.2, 122.6, 105.0",
-                "☁️ Stasiun Meteorologi Radin Inten II (Bandar Lampung)": "95.0, 88.5, 115.2, 75.4, 102.8, 125.0, 85.6, 110.5, 92.4, 105.5",
-                "☁️ Stasiun Klimatologi Pesawaran (Mewakili Lamsel)": "85.2, 105.6, 92.4, 115.8, 88.5, 122.0, 95.5, 110.2, 108.5, 98.4",
-                "☁️ Pos Pengamatan Hujan Sukadana (Lampung Timur)": "92.5, 85.0, 110.2, 105.5, 95.8, 88.4, 120.5, 102.4, 98.6, 115.2"
-            }
-
-            st.markdown("#### 📡 Sinkronisasi Data Klimatologi")
-            col_api1, col_api2 = st.columns([2, 1])
-            with col_api1:
-                pilihan_stasiun = st.selectbox("Pilih Stasiun Pengamat Terdekat dengan Proyek:", list(db_hujan_bmkg.keys()), label_visibility="collapsed")
-            with col_api2:
-                if st.button("📥 Tarik Data BMKG", use_container_width=True):
-                    import time
-                    st.toast(f"Menghubungkan ke server {pilihan_stasiun.replace('☁️ ', '')}...", icon="🔄")
-                    time.sleep(1) # Efek delay seolah sedang download dari internet
-                    st.success("✅ Data Historis Curah Hujan Maksimum 10 Tahun berhasil ditarik!")
-
-            # Data yang tampil di kotak akan otomatis berubah sesuai pilihan dropdown
-            data_terpilih = db_hujan_bmkg[pilihan_stasiun]
-            # -------------------------------------------------------------
+            st.markdown("#### 📄 Data Curah Hujan")
+            st.caption("Data tidak diambil otomatis. Unduh atau minta data resmi ke BMKG "
+                       "(dataonline.bmkg.go.id / ptsp.bmkg.go.id) atau instansi SDA, lalu isi template.")
+            st.download_button("⬇️ Unduh template Excel", buat_template_hujan(), "template_curah_hujan.xlsx")
+            file_hujan = st.file_uploader("Upload data hujan (template di atas, atau CSV)",
+                                          type=["xlsx", "csv"], key="file_hujan")
+            data_terpilih, sumber_data = CONTOH_HUJAN, "contoh"
+            if file_hujan:
+                try:
+                    nilai, catatan = baca_data_hujan(file_hujan)
+                    data_terpilih, sumber_data = ", ".join(f"{v:g}" for v in nilai), "file"
+                    st.success(f"✅ {len(nilai)} tahun data terbaca dari {file_hujan.name}.")
+                    for c in catatan:
+                        st.warning(c)
+                except Exception as e:
+                    sumber_data, data_terpilih = "gagal", ""
+                    st.error(f"File tidak bisa dibaca: {e}")
+            if sumber_data == "contoh":
+                st.warning("⚠️ Angka di kotak di bawah hanya DATA CONTOH. Jangan dipakai untuk desain.")
 
             with st.expander("⚙️ Parameter DAS & Data Hujan", expanded=True):
                 col1, col2 = st.columns([1, 1])
                 with col1:
                     hujan_input = st.text_area(
                         "Data Curah Hujan Harian Maksimum (mm):",
-                        value=data_terpilih, height=100
+                        value=data_terpilih, height=100,
+                        help="Dipisah koma, satu angka per tahun. Terisi otomatis dari file."
                     )
                     try: data_hujan = [float(x.strip()) for x in hujan_input.split(',')]
                     except: data_hujan = []; st.error("Format input salah!")
@@ -268,7 +330,8 @@ def hidrologi():
                     cn_val = cn_options[pilihan_cn]
                     periode_ulang = st.selectbox("Periode Ulang (Tahun)", [2, 5, 10, 25, 50, 100], index=4)
 
-            if st.button("🚀 Eksekusi Hidrologi & Buat Kurva", type="primary", use_container_width=True):
+            if st.button("🚀 Eksekusi Hidrologi & Buat Kurva", type="primary", use_container_width=True,
+                         disabled=len(data_hujan) < 2):
                 # (SISA KODE DI BAWAHNYA TETAP SAMA SEPERTI SEBELUMNYA)
                 hasil_stat = hydro.analisis_frekuensi_hujan(data_hujan)
 
