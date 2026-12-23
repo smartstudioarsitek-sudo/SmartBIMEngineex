@@ -49,13 +49,13 @@ def gempa():
                 analytical_data = [engine_ifc.get_analytical_nodes(el) for el in elements if engine_ifc.get_analytical_nodes(el)]
             st.success(f"✅ {len(analytical_data)} garis diekstrak!")
 
-            with st.spinner("3️⃣ Menghitung Eigenvalue & Partisipasi Massa..."):
+            with st.spinner("3️⃣ Menyusun model..."):
                 engine_fem = sys.modules['libs_fem'].OpenSeesEngine()
                 if engine_fem.build_model_from_ifc(analytical_data, fc_mutu=30):
-                    df_modal = engine_fem.run_modal_analysis(num_modes=10) # Ditingkatkan jadi 10 mode
+                    st.error("⛔ Analisis modal BELUM tersedia. Periode getar dan partisipasi massa tidak dihitung; gunakan perangkat analisis struktur (ETABS, SAP2000, dsb.).")
 
                     # Tampilkan Grafik Respons Spektrum
-                    st.subheader("📈 Kurva Respons Spektrum & Posisi Mode Getar")
+                    st.subheader("📈 Kurva Respons Spektrum")
                     T_vals = np.linspace(0, 4, 100)
                     Sa_vals = [hasil_gempa['SDS'] * (0.4 + 0.6*t/hasil_gempa['T0']) if t < hasil_gempa['T0'] else hasil_gempa['SDS'] if t < hasil_gempa['Ts'] else hasil_gempa['SD1']/t if t > 0 else 0 for t in T_vals]
 
@@ -63,19 +63,8 @@ def gempa():
                     fig_rsa.update_traces(line_color='#2563eb', line_width=3, fill='tozeroy', fillcolor='rgba(37, 99, 235, 0.1)')
                     fig_rsa.update_layout(xaxis_title="Periode T (detik)", yaxis_title="Percepatan Spektral Sa (g)")
 
-                    colors = ['#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6']
-                    for index, row in df_modal.head(5).iterrows(): # Tampilkan 5 mode pertama di grafik
-                        fig_rsa.add_vline(x=row['Period (T) [s]'], line_dash="dash", line_color=colors[index % 5], line_width=2, annotation_text=f"M{int(row['Mode'])}")
                     st.plotly_chart(fig_rsa, use_container_width=True)
 
-                    # Tampilkan Tabel Partisipasi Massa
-                    st.markdown("**Tabel Waktu Getar Alami & Partisipasi Massa (Target $\ge 90\%$)**")
-                    def style_modal(val):
-                        if isinstance(val, str):
-                            if '✅' in val: return 'color: #155724; background-color: #d4edda; font-weight: bold;'
-                            elif '⚠️' in val: return 'color: #856404; background-color: #fff3cd;'
-                        return ''
-                    st.dataframe(df_modal.style.map(style_modal), use_container_width=True)
         else: st.error("File IFC Rusak.")
 
     st.markdown("---")
@@ -91,7 +80,6 @@ def gempa():
         bentang_y = st.number_input("Bentang Arah Y (m)", 3.0, 12.0, 6.0, key="fem_bentang_y")
     with c3:
         fc_mutu = st.number_input("Mutu Beton (MPa)", 20, 60, 30, key="fem_fc")
-        num_modes_in = st.number_input("Jumlah Mode Diekstrak", 3, 30, 10, key="fem_modes")
 
     st.markdown("**Simulasi Nilai Geser Dasar (Base Shear) - Diperlukan untuk Audit TPA**")
     c_v1, c_v2, c_v3 = st.columns(3)
@@ -99,7 +87,7 @@ def gempa():
     v_din_x_in = c_v2.number_input("V Dinamik Arah X (Vt) [kN]", value=1850.0, step=100.0) # Sengaja dibuat < 2000 agar scaling aktif
     v_din_y_in = c_v3.number_input("V Dinamik Arah Y (Vt) [kN]", value=2100.0, step=100.0)
 
-    if st.button("🚀 Pre-Audit & Run Dinamis", type="primary"):
+    if st.button("🚀 Cek Penskalaan Geser Dasar", type="primary"):
         if tinggi_lantai > 5.0 and fc_mutu < 25: st.error("⛔ DITOLAK: Tinggi > 5m butuh mutu beton min 25 MPa.")
         elif 'libs_fem' not in sys.modules: st.error("❌ Modul FEM gagal load.")
         else:
@@ -107,19 +95,9 @@ def gempa():
                 engine = sys.modules['libs_fem'].OpenSeesEngine()
                 engine.build_simple_portal(bentang_x, bentang_y, tinggi_lantai, jml_lantai, fc_mutu)
 
-                # 1. Analisis Modal
-                df_modal = engine.run_modal_analysis(num_modes=num_modes_in)
-                st.success("✅ Analisis Selesai! Berikut adalah laporan audit parameter dinamik.")
+                st.error("⛔ Analisis modal BELUM tersedia. Periode getar dan partisipasi massa tidak dihitung; gunakan perangkat analisis struktur (ETABS, SAP2000, dsb.).")
 
-                st.markdown("#### 1️⃣ Evaluasi Partisipasi Massa Ragam (SNI 1726:2019 Pasal 7.9.1.1)")
-                def style_modal(val):
-                    if isinstance(val, str):
-                        if '✅' in val: return 'color: #155724; background-color: #d4edda; font-weight: bold;'
-                        elif '⚠️' in val: return 'color: #856404; background-color: #fff3cd;'
-                    return ''
-                st.dataframe(df_modal.style.map(style_modal), use_container_width=True)
-
-                st.markdown("#### 2️⃣ Penskalaan Gaya Geser Dasar / Base Shear (SNI 1726:2019 Pasal 7.9.4.1)")
+                st.markdown("#### Penskalaan Gaya Geser Dasar / Base Shear (SNI 1726:2019 Pasal 7.9.4.1)")
                 df_scale = engine.check_base_shear_scaling(V_statik=v_statik_in, V_dinamik_x=v_din_x_in, V_dinamik_y=v_din_y_in)
 
                 def style_scaling(val):
@@ -475,15 +453,24 @@ def baja():
                 luas_ag = c_bj3.number_input("Luas Penampang (Ag) [cm²]", value=46.78, step=1.0)
                 beban_pu = c_bj4.number_input("Beban Aksial Terfaktor (Pu) [Ton]", value=75.0, step=5.0)
 
+            c_kl1, c_kl2, c_kl3 = st.columns(3)
+            panjang_kolom = c_kl1.number_input("Panjang tak terkekang L [m]", min_value=0.1, value=4.0, step=0.5)
+            faktor_k = c_kl2.number_input("Faktor panjang efektif K", min_value=0.5, value=1.0, step=0.1)
+            r_min = c_kl3.number_input("Jari-jari girasi terkecil r [mm]", min_value=1.0, value=32.9, step=1.0,
+                                       help="Lihat tabel profil (ry). WF 300x150x6.5x9 sekitar 32,9 mm.")
+
             if st.button("🛡️ Cek Kapasitas Kolom", type="primary", use_container_width=True):
                 # Memanggil fungsi check_steel_column dari libs_baja.py
-                hasil_kolom = sys.modules['libs_baja'].check_steel_column(beban_pu, luas_ag, fy_baja, nama_profil)
+                hasil_kolom = sys.modules['libs_baja'].check_steel_column(beban_pu, luas_ag, fy_baja, nama_profil, faktor_k * panjang_kolom, r_min)
 
                 if "AMAN" in hasil_kolom['Status']:
                     st.success(f"**STATUS: {hasil_kolom['Status']}**")
                 else:
                     st.error(f"**STATUS: {hasil_kolom['Status']}** (Perbesar profil atau gunakan mutu baja lebih tinggi)")
 
+                st.caption(f"KL/r = {hasil_kolom['KL/r']}, Fcr = {hasil_kolom['Fcr (MPa)']} MPa. Belum termasuk tekuk lokal dan momen.")
+                if hasil_kolom['KL/r'] > 200:
+                    st.warning("KL/r melebihi 200: kolom terlalu langsing.")
                 m_b1, m_b2, m_b3 = st.columns(3)
                 m_b1.metric("Kapasitas Desain (\u03c6 Pn)", f"{hasil_kolom['Capacity (phi Pn)']} Ton")
                 m_b2.metric("Beban Rencana (Pu)", f"{hasil_kolom['Demand (Pu)']} Ton")
