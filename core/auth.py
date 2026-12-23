@@ -26,6 +26,11 @@ def require_login():
     if st.session_state.get("user"):
         return
     st.title("🔐 Login")
+    with st.expander("Buat / ganti password"):
+        baru = st.text_input("Password baru (minimal 10 karakter)", type="password", key="pw_baru")
+        if len(baru) >= 10:
+            st.write("Salin baris ini ke Secrets, di bawah [users.admin]:")
+            st.code(f'password_hash = "{buat_hash(baru)}"', language="toml")
     try:
         users = st.secrets["users"]
     except Exception:
