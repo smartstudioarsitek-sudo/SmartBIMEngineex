@@ -1,7 +1,68 @@
 """Halaman geoteknik: stabilitas lereng dan daya dukung pondasi."""
+import io
 import sys
 
+import pandas as pd
+import plotly.express as px
+
 import streamlit as st
+
+
+KOLOM_PIEZO = ["Tanggal", "Titik", "Tekanan_Air_Pori_kPa"]
+KOLOM_INCLINO = ["Tanggal", "Titik", "Kedalaman_m", "Pergeseran_mm"]
+
+
+def buat_template_sensor():
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        pd.DataFrame(columns=KOLOM_PIEZO).to_excel(w, sheet_name="Piezometer", index=False)
+        pd.DataFrame(columns=KOLOM_INCLINO).to_excel(w, sheet_name="Inclinometer", index=False)
+        pd.DataFrame({"Petunjuk": [
+            "Satu baris per pembacaan. Sheet yang tidak dipakai boleh dikosongkan.",
+            "Tanggal: hari/bulan/tahun. Titik: nama instrumen, misal P-1 atau INC-1.",
+            "Pergeseran_mm: pergeseran kumulatif terhadap pembacaan awal. Jangan ubah judul kolom."]}).to_excel(
+            w, sheet_name="Petunjuk", index=False)
+    return buf.getvalue()
+
+
+def baca_data_sensor(f):
+    """Kembalikan (piezometer, inclinometer, catatan). Sheet kosong menjadi None."""
+    buku = pd.read_excel(f, sheet_name=None)
+    hasil, catatan = [], []
+    for nama, kolom in (("Piezometer", KOLOM_PIEZO), ("Inclinometer", KOLOM_INCLINO)):
+        df = buku.get(nama)
+        if df is None or df.dropna(how="all").empty:
+            hasil.append(None)
+            continue
+        df = df.dropna(how="all")
+        kurang = [k for k in kolom if k not in df.columns]
+        if kurang:
+            raise ValueError(f"sheet {nama} tidak punya kolom {', '.join(kurang)}")
+        df = df[kolom].copy()
+        teks_tanggal = not pd.api.types.is_datetime64_any_dtype(df["Tanggal"])
+        df["Tanggal"] = pd.to_datetime(df["Tanggal"], dayfirst=teks_tanggal, errors="coerce")
+        for k in kolom[2:]:
+            df[k] = pd.to_numeric(df[k].astype(str).str.replace(",", ".", regex=False), errors="coerce")
+        bersih = df.dropna().copy()
+        if len(bersih) < len(df):
+            catatan.append(f"{len(df) - len(bersih)} baris di sheet {nama} tidak lengkap atau salah isi, diabaikan.")
+        bersih["Titik"] = bersih["Titik"].astype(str)
+        hasil.append(bersih.sort_values("Tanggal") if len(bersih) else None)
+    if all(h is None for h in hasil):
+        raise ValueError("tidak ada data pada sheet Piezometer atau Inclinometer")
+    return hasil[0], hasil[1], catatan
+
+
+def tampilkan_batas(judul, df, kolom, titik, batas, satuan):
+    baris = df.loc[df[kolom].abs().idxmax()]
+    nilai = abs(baris[kolom])
+    st.metric(f"{judul} ({baris[titik]}, {baris['Tanggal']:%d-%m-%Y})", f"{nilai:g} {satuan}")
+    if batas <= 0:
+        st.info("Batas belum diisi, jadi tidak ada penilaian.")
+    elif nilai > batas:
+        st.error(f"Melewati batas yang diisi ({batas:g} {satuan}).")
+    else:
+        st.success(f"Masih di bawah batas yang diisi ({batas:g} {satuan}).")
 
 
 def lereng():
@@ -59,46 +120,35 @@ def lereng():
                     except Exception as e:
                         st.error(f"Terjadi kesalahan saat merender Bishop: {e}")
 
-        # =========================================================
-        # TAB 2: INSTRUMENTASI DAM SAFETY
-        # =========================================================
+        # TAB 2: DATA INSTRUMENTASI (dari file pengguna)
         with tab_sensor:
-            st.warning("⚠️ Angka di tab ini buatan komputer, bukan dari sensor. Jangan dipakai untuk menilai keamanan bendungan atau lereng.")
-            st.markdown("#### Contoh Dashboard Sensor (DATA SIMULASI)")
-            st.write("Simulasi pemantauan tekanan air pori (Piezometer) dan pergerakan tanah lateral (Inclinometer).")
-
-            with st.expander("⚙️ Pengaturan Sensor", expanded=True):
-                c_sens1, c_sens2 = st.columns(2)
-                kedalaman = c_sens1.number_input("Kedalaman Lubang Bor Inclinometer [m]", value=25, step=1)
-                hari = c_sens2.number_input("Rentang Hari Pengamatan", value=30, step=5)
-
-            if st.button("🧪 Buat Data Sensor Simulasi", type="secondary", use_container_width=True):
-                with st.spinner("Membuat data simulasi..."):
-                    try:
-                        hasil_sensor, fig_sensor = geo_eng.simulasi_dam_safety_dashboard(
-                            kedalaman_lubang_m=kedalaman, hari_pengamatan=hari
-                        )
-
-                        # Render Metrik
-                        sm1, sm2, sm3 = st.columns(3)
-
-                        # Indikator warna dinamis
-                        delta_color_piezo = "inverse" if "SIAGA" in hasil_sensor['Status_Piezometer'] else "normal"
-                        delta_color_inclino = "inverse" if "WASPADA" in hasil_sensor['Status_Inclinometer'] else "normal"
-
-                        sm1.metric("Tekanan Air Pori (PWP) Max", f"{hasil_sensor['Piezometer_PWP_kPa']} kPa",
-                                   delta=hasil_sensor['Status_Piezometer'], delta_color=delta_color_piezo)
-
-                        sm2.metric("Pergerakan Lateral Max", f"{hasil_sensor['Inclinometer_Pergerakan_Max_mm']} mm",
-                                   delta=hasil_sensor['Status_Inclinometer'], delta_color=delta_color_inclino)
-
-                        sm3.metric("Lokasi Kritis Pergerakan", f"Kedalaman {hasil_sensor['Lokasi_Kritis_Kedalaman_m']} m")
-
-                        # Render Dashboard Plotly
-                        st.plotly_chart(fig_sensor, use_container_width=True)
-                    except Exception as e:
-                        st.error(f"Gagal memuat telemetri sensor: {e}")
-
+            st.markdown("#### 📈 Data Piezometer & Inclinometer")
+            st.caption("Upload pembacaan lapangan. Aplikasi hanya menampilkan data dan membandingkannya "
+                       "dengan batas yang Anda isi; penilaian keamanan tetap oleh ahli geoteknik.")
+            st.download_button("⬇️ Unduh template Excel", buat_template_sensor(), "template_instrumentasi.xlsx")
+            f = st.file_uploader("Upload data instrumentasi (.xlsx)", type=["xlsx"], key="file_sensor")
+            c1, c2 = st.columns(2)
+            batas_p = c1.number_input("Batas tekanan air pori (kPa), 0 = belum ditetapkan", min_value=0.0, value=0.0)
+            batas_i = c2.number_input("Batas pergeseran (mm), 0 = belum ditetapkan", min_value=0.0, value=0.0)
+            if f:
+                try:
+                    piezo, inclino, catatan = baca_data_sensor(f)
+                except Exception as e:
+                    st.error(f"File tidak bisa dibaca: {e}")
+                else:
+                    for c in catatan:
+                        st.warning(c)
+                    if piezo is not None:
+                        tampilkan_batas("Tekanan air pori tertinggi", piezo, "Tekanan_Air_Pori_kPa", "Titik", batas_p, "kPa")
+                        st.plotly_chart(px.line(piezo, x="Tanggal", y="Tekanan_Air_Pori_kPa", color="Titik",
+                                                markers=True, title="Piezometer terhadap waktu"), use_container_width=True)
+                    if inclino is not None:
+                        tampilkan_batas("Pergeseran terbesar", inclino, "Pergeseran_mm", "Titik", batas_i, "mm")
+                        g = inclino.assign(Pembacaan=inclino["Titik"] + " " + inclino["Tanggal"].dt.strftime("%d-%m-%Y"))
+                        fig = px.line(g.sort_values(["Pembacaan", "Kedalaman_m"]), x="Pergeseran_mm", y="Kedalaman_m",
+                                      color="Pembacaan", markers=True, title="Inclinometer: pergeseran terhadap kedalaman")
+                        fig.update_yaxes(autorange="reversed")
+                        st.plotly_chart(fig, use_container_width=True)
 
 def pondasi():
     st.header("🏗️ Analisis Kapasitas Daya Dukung Pondasi")
