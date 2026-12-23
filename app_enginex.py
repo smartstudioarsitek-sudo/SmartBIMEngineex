@@ -3448,7 +3448,11 @@ elif selected_menu == "📑 Laporan RAB 5D":
     def norm_satuan(x):
         return str(x).lower().replace('²', '2').replace('³', '3').replace("'", '').replace(' ', '').rstrip('.')
 
+    MANUAL = "__manual__"
+
     def label(u):
+        if u == MANUAL:
+            return "✏️ Harga manual (non-AHSP)"
         if not u:
             return "— belum dipilih —"
         r = data_db[u]
@@ -3460,7 +3464,7 @@ elif selected_menu == "📑 Laporan RAB 5D":
         nama, satuan_boq = str(row['Nama']), str(row['Satuan'])
         kunci = f"{row['Kategori']}|{nama}|{satuan_boq}"
         saran = [c[0] for c in process.extractBests(nama, uraian_db, scorer=fuzz.token_set_ratio, limit=8)]
-        opsi = [""] + saran + [u for u in data_db if u not in saran]
+        opsi = [""] + saran + [MANUAL] + [u for u in data_db if u not in saran]
         widget = f"ahsp_{kunci}"
         if widget not in st.session_state:  # pulihkan pilihan setelah pindah menu
             awal = tersimpan.get(kunci, "")
@@ -3469,6 +3473,21 @@ elif selected_menu == "📑 Laporan RAB 5D":
         tersimpan[kunci] = pilih
         if not pilih:
             belum.append(nama)
+            continue
+        if pilih == MANUAL:
+            k_harga, k_sumber = f"harga_{kunci}", f"sumber_{kunci}"
+            simpan = st.session_state.setdefault('harga_manual', {})
+            if k_harga not in st.session_state:  # pulihkan setelah pindah menu
+                st.session_state[k_harga], st.session_state[k_sumber] = simpan.get(kunci, (0.0, ""))
+            c1, c2 = st.columns([1, 2])
+            harga = c1.number_input(f"Harga per {satuan_boq or 'satuan'} (Rp)", min_value=0.0, step=1000.0, key=k_harga)
+            sumber = c2.text_input("Sumber harga (wajib)", placeholder="misal: penawaran Toko A, 12/2026", key=k_sumber).strip()
+            simpan[kunci] = (harga, sumber)
+            if harga <= 0 or not sumber:
+                belum.append(nama)
+                continue
+            # harga manual dipakai apa adanya, tanpa faktor lokasi
+            hasil_pilih.append((i, f"{nama} [non-AHSP, sumber: {sumber}]", satuan_boq, harga))
             continue
         r = data_db[pilih]
         if satuan_boq and norm_satuan(satuan_boq) != norm_satuan(r['Satuan']):
@@ -3485,7 +3504,7 @@ elif selected_menu == "📑 Laporan RAB 5D":
         df_rab.loc[i, 'Uraian AHSP 182'] = uraian
         df_rab.loc[i, 'Satuan'] = satuan
         df_rab.loc[i, 'Harga Satuan (Rp)'] = harga
-    df_rab['Kode AHSP'] = "-"
+    df_rab['Kode AHSP'] = ["NON-AHSP" if "[non-AHSP" in u else "-" for u in df_rab['Uraian AHSP 182']]
     df_rab['Total Harga (Rp)'] = pd.to_numeric(df_rab['Volume'], errors='coerce').fillna(0) * df_rab['Harga Satuan (Rp)']
     df_rab = df_rab[['Kode AHSP', 'Kategori', 'Uraian AHSP 182', 'Volume', 'Satuan', 'Harga Satuan (Rp)', 'Total Harga (Rp)']]
     total_rab_fisik = df_rab['Total Harga (Rp)'].sum()
@@ -3727,6 +3746,10 @@ elif selected_menu == "📑 Laporan RAB 5D":
             with st.spinner("Menyusun Laporan Teknis PDF..."):
                 try:
                     # Menyusun narasi otomatis untuk PDF
+                    manual = df_rab[df_rab['Kode AHSP'] == "NON-AHSP"]
+                    catatan_manual = "".join(
+                        f"\n- {r['Uraian AHSP 182']}: Rp {r['Harga Satuan (Rp)']:,.2f} per {r['Satuan']}"
+                        for _, r in manual.iterrows()) or "\n- Tidak ada"
                     laporan_teks = f"""
 LAPORAN RENCANA ANGGARAN BIAYA (RAB)
 Proyek: {nama_proyek.upper()}
@@ -3747,6 +3770,8 @@ Perkiraan kandungan lokal: {persentase_tkdn:.2f}% (asumsi proporsi, bukan perhit
 
 D. CATATAN AUDITOR:
 Volume berasal dari data BOQ yang diunggah. Item AHSP dipilih oleh pengguna. Draf ini perlu diperiksa oleh estimator sebelum digunakan.
+
+E. ITEM DENGAN HARGA MANUAL (NON-AHSP):{catatan_manual}
                     """
                     
                     # Coba gunakan fungsi dari libs_pdf (jika lebih canggih) atau fungsi lokal create_pdf
