@@ -36,6 +36,10 @@ st.set_page_config(
 )
 
 
+from core.auth import require_login, tombol_logout, is_admin, UserBackend
+require_login()
+tombol_logout()
+
 # ==========================================
 # 0. KONFIGURASI KEAMANAN & ENVIRONMENT (AUDIT FIX)
 # ==========================================
@@ -191,8 +195,18 @@ def clean_price(val):
 
 def upload_ahsp_to_supabase(df_excel, nama_kategori):
     """Mesin State Machine + Dynamic Header Mapper"""
-    if supabase is None: return
-    
+    if not is_admin():
+        st.error("Hanya admin yang boleh mengunggah AHSP.")
+        return
+    try:  # kunci tulis terpisah, hanya dipakai di server
+        db_admin = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_SERVICE_KEY"])
+        ada = db_admin.table("ahsp_master").select("kategori").eq("kategori", str(nama_kategori)[:100]).limit(1).execute()
+    except Exception as e:
+        st.error(f"Tidak bisa mengakses Supabase untuk upload: {e}")
+        return
+    if ada.data:
+        st.warning(f"Kategori '{nama_kategori}' sudah ada, dilewati agar tidak dobel.")
+        return
     data_to_insert = []
     progress_text = f"Membedah Matriks Excel: {nama_kategori}..."
     my_bar = st.progress(0, text=progress_text)
@@ -313,7 +327,7 @@ def upload_ahsp_to_supabase(df_excel, nama_kategori):
         chunk_size = 500
         for i in range(0, len(data_to_insert), chunk_size):
             chunk = data_to_insert[i:i + chunk_size]
-            supabase.table("ahsp_master").insert(chunk).execute()
+            db_admin.table("ahsp_master").insert(chunk).execute()
             
         get_ahsp_from_supabase.clear() # Bersihkan RAM setelah sukses
     except Exception as e:
@@ -717,7 +731,7 @@ def create_pdf(text_content):
 # 6. SIDEBAR & SETUP (UPGRADED & STRUCTURED)
 # ==========================================
 if 'backend' not in st.session_state: 
-    st.session_state.backend = EnginexBackend()
+    st.session_state.backend = UserBackend(EnginexBackend(), st.session_state.user)
 if 'processed_files' not in st.session_state: 
     st.session_state.processed_files = set()
 if 'current_expert_active' not in st.session_state: 
